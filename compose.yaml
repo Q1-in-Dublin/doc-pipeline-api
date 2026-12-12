@@ -1,3 +1,11 @@
+x-app: &app
+    build: .
+    image: custody-report-service:dev
+    env_file: .env
+    environment:
+        DOC_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/docpipeline
+        DOC_STORAGE_ENDPOINT: http://storage:9000
+
 services:
     storage:
         image: cgr.dev/chainguard/minio
@@ -19,6 +27,26 @@ services:
             - '5432:5432'
         volumes:
             - docpg-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'docpipeline']
+            interval: 2s
+            timeout: 3s
+            retries: 15
+    migrate:
+        <<: *app
+        command: ['alembic', 'upgrade', 'head']
+        depends_on:
+            db:
+                condition: service_healthy
+    api:
+        <<: *app
+        ports:
+            - '8000:8000'
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+            storage:
+                condition: service_started
 volumes:
     docpg-data:
     storage-data:

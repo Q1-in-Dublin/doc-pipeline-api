@@ -1,0 +1,21 @@
+# secrets
+.env
+
+# local environments and caches
+.venv
+.git
+.mypy_cache
+.pytest_cache
+.ruff_cache
+**/__pycache__
+
+# not needed at runtime
+out
+data
+day_q
+interview
+TIL.md
+.serena
+tests
+scripts
+sql
