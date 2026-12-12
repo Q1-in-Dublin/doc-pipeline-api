@@ -2,11 +2,32 @@
 
 Instructions for AI coding agents (Claude Code, Codex and others) working in this repository. Human-facing documentation is in `README.md`.
 
+## Working agreement
+
+- Ask before making design decisions with more than one reasonable option, adding or upgrading dependencies (`uv add`), changing public API contracts (paths, status codes, error `code` values, response fields), or changing the database schema. Propose the options with trade-offs instead of picking one silently.
+- Keep changes small and focused; one concern per pull request.
+
+### Never run without explicit approval
+
+- `docker compose down -v` (deletes the database and object storage volumes)
+- `alembic downgrade` against the development database (`docpipeline`); use `docpipeline_test` for round-trip checks
+- `git push --force`, `git reset --hard` on shared branches, or rewriting `main`
+- editing `.env`, or printing its values
+- dropping or truncating tables outside the test database
+
 ## Project
 
 `custody-report-service` is a FastAPI service that ingests custodian holdings reports (CSV in several custodian-specific layouts), validates every row, loads them idempotently into PostgreSQL, stores the original file in S3-compatible object storage (MinIO), and serves holdings through a REST API.
 
 Stack: Python 3.12, uv, FastAPI, Pydantic v2, SQLAlchemy 2 (`text()` queries, no ORM models), Alembic, PostgreSQL 17, MinIO via boto3, pandas (for normalization only), pytest, ruff.
+
+### Domain terms
+
+- **Custodian**: a bank that holds securities on behalf of a client (here Pershing, Citi, BNY). Each sends holdings reports in its own CSV layout.
+- **Holding**: one position: an ISIN, a quantity and a price, held at one custodian on one valuation date.
+- **ISIN**: 12-character security identifier (2-letter country code, 9 alphanumerics, 1 Luhn check digit).
+- **Valuation date**: the date the position is reported for. A holding is identified by `(custodian_id, isin, valuation_date)`.
+- **Canonical schema**: the internal row shape (`isin`, `valuation_date`, `quantity`, `price`, `currency`) that every custodian layout is normalized into.
 
 ## Commands
 
@@ -38,6 +59,7 @@ src/custody_report_service/
   models.py       Holding dataclass and row validation
   storage.py      object storage (boto3)
 migrations/       Alembic; the baseline creates the full base schema
+sql/              ad-hoc analysis queries only; never put schema here
 tests/            unit tests (no database)
 tests/integration real PostgreSQL, transaction rollback per test
 ```
@@ -48,6 +70,8 @@ tests/integration real PostgreSQL, transaction rollback per test
 - **Services** decide: validation flow, deduplication, conflicts. Services raise domain exceptions from `errors.py`, never `HTTPException`. Services return facts (for example `created: bool`); routers map them to status codes.
 - **Repositories** run SQL with `sqlalchemy.text()` and `:name` bind parameters. Repositories never call `commit()`; the service owns the transaction.
 - One transaction per use case. If two writes must succeed together, call the non-committing helper (for example `_load_holdings`) and commit once.
+- Endpoints are plain `def`, not `async def`: SQLAlchemy and boto3 are blocking, and FastAPI runs `def` endpoints in a threadpool. Blocking calls inside `async def` stall the event loop for every request.
+- Inside Compose, services reach each other by service name (`db:5432`, `storage:9000`), not `localhost`.
 - Settings come from environment variables via `get_settings()` (prefix `DOC_`). Required connection settings have no defaults: missing config must fail at startup.
 
 ## Data rules
@@ -56,6 +80,21 @@ tests/integration real PostgreSQL, transaction rollback per test
 - Dates are ISO 8601 (`date.fromisoformat`). Custodian-specific date formats are converted in `normalize.py` only.
 - Row validity is decided in one place: `Holding.from_row`. Normalizers reshape data; they do not validate.
 - Uploads are deduplicated by the SHA-256 of the content, not the filename. Same content under a different custodian is a `409`.
+
+### Upload flow (keep this order)
+
+1. Reject an unknown custodian (`422`) before any work.
+2. Hash the content (SHA-256) and look it up; an existing document returns its stored result (`200`) or `409` if it was processed under another custodian.
+3. Store the original in object storage at `uploads/<sha256>.csv` before parsing, so rejected files are kept for audit.
+4. Decode (`utf-8-sig`), normalize, validate rows, load holdings.
+5. Insert the `documents` row and commit once; on `IntegrityError` roll back and return the concurrent winner's result.
+
+### Adding a custodian format
+
+1. Add a `CustodianFormat` entry to `FORMATS` in `formats.py` (column mapping, date format, separators). The validator rejects mappings that miss a canonical field.
+2. The parametrized round-trip test in `tests/test_normalize.py` picks it up automatically; it must pass.
+3. Add the custodian to the `custodians` table with a new Alembic data migration.
+4. Add a sample file and an integration test for an upload in the new layout.
 
 ## SQL and migrations
 
