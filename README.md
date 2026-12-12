@@ -40,16 +40,27 @@ uv run custody-report generate --rows 50 --seed 42 --errors 0.1 --out-dir out
 uv run custody-report report out/holdings.csv --format pdf --out out/from-csv.pdf
 ```
 
-### Database
+### Run the service with Docker Compose
 
-PostgreSQL 17 runs in Docker. Set `POSTGRES_PASSWORD` and `DOC_DATABASE_URL` in `.env`, then create the schema with Alembic:
+PostgreSQL 17, MinIO and the API all run in Docker. Set `POSTGRES_PASSWORD`, `MINIO_ROOT_*` and `DOC_STORAGE_*` in `.env`, then:
 
 ```bash
-docker compose up -d
-uv run alembic upgrade head
+docker compose up -d --build
+curl http://127.0.0.1:8000/health    # {"status":"ok"}
 ```
 
-`alembic upgrade head` builds the whole schema from an empty database: the baseline migration creates `fx_rates`, `custodians` and `holdings` with their constraints and seed data (FX rates for USD, EUR, GBP; custodians Pershing, Citi, BNY), and later migrations add the `valuation_date` index and the `documents` table.
+Compose starts the services in order:
+
+| Service   | Role                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------- |
+| `db`      | PostgreSQL; a healthcheck (`pg_isready`) marks it ready                                   |
+| `storage` | MinIO (S3-compatible object storage); console at http://127.0.0.1:9001                    |
+| `migrate` | Runs `alembic upgrade head` once the database is healthy, then exits                      |
+| `api`     | FastAPI on port 8000; starts only after `migrate` exits successfully. Docs at `/docs`     |
+
+Inside the Compose network the API reaches the database at `db:5432` and MinIO at `storage:9000`; `compose.yaml` overrides `DOC_DATABASE_URL` and `DOC_STORAGE_ENDPOINT` for the containers, so `.env` keeps the `localhost` values used when running on the host.
+
+The schema is built entirely by Alembic: the baseline migration creates `fx_rates`, `custodians` and `holdings` with their constraints and seed data, and later migrations add the `valuation_date` index and the `documents` table.
 
 Load a seeded synthetic dataset (safe to run repeatedly):
 
@@ -60,9 +71,16 @@ uv run python -m custody_report_service.db
 To start from scratch:
 
 ```bash
-docker compose down -v   # deletes the database volume
-docker compose up -d
+docker compose down -v   # deletes the database and object storage volumes
+docker compose up -d --build
+```
+
+### Run the API on the host (development)
+
+```bash
+docker compose up -d db storage
 uv run alembic upgrade head
+uv run uvicorn custody_report_service.api:app --reload
 ```
 
 ## Development
