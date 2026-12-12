@@ -1,9 +1,9 @@
 -- Reconcile the pipeline's totals in PostgreSQL against the generator's ground truth (truth.json)
 --
 -- Prepare (in a normal terminal, not psql):
---   uv run doc-pipeline generate --rows 200 --seed 42 --errors 0 --out-dir out
---   docker cp out/truth.json docpg:/tmp/truth.json
--- holdings must contain the same dataset (see sql/schema.sql and the \copy step in the README / PR #11).
+--   uv run custody-report generate --rows 200 --seed 42 --errors 0 --out-dir out
+--   docker compose cp out/truth.json db:/tmp/truth.json
+-- holdings must contain the same dataset (schema: `uv run alembic upgrade head`; data: the \copy step in PR #11).
 
 
 -- 1. Tables for the ground truth, unpacked from JSON (one value per cell)

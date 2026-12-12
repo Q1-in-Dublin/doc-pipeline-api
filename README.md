@@ -42,34 +42,27 @@ uv run custody-report report out/holdings.csv --format pdf --out out/from-csv.pd
 
 ### Database
 
-PostgreSQL 17 runs in Docker. Set `POSTGRES_PASSWORD` in `.env`, then:
+PostgreSQL 17 runs in Docker. Set `POSTGRES_PASSWORD` and `DOC_DATABASE_URL` in `.env`, then create the schema with Alembic:
 
 ```bash
 docker compose up -d
-docker compose exec db psql -U postgres -d docpipeline
+uv run alembic upgrade head
 ```
 
-Set `DOC_DATABASE_URL` in `.env` as well, then load a seeded synthetic dataset (safe to run repeatedly):
+`alembic upgrade head` builds the whole schema from an empty database: the baseline migration creates `fx_rates`, `custodians` and `holdings` with their constraints and seed data (FX rates for USD, EUR, GBP; custodians Pershing, Citi, BNY), and later migrations add the `valuation_date` index and the `documents` table.
+
+Load a seeded synthetic dataset (safe to run repeatedly):
 
 ```bash
 uv run python -m custody_report_service.db
 ```
 
-On first start (empty volume) the container runs, in order:
-
-| Script                        | Creates                                                                        |
-| ----------------------------- | ------------------------------------------------------------------------------ |
-| `sql/schema.sql`              | `holdings` and `fx_rates` tables                                               |
-| `sql/constraints.sql`         | NOT NULL, CHECK and FK constraints, `custodians` table                         |
-| `sql/valuation_date.sql`      | `valuation_date` column and primary key `(custodian_id, isin, valuation_date)` |
-| `sql/seed.sql`                | FX rates (USD, EUR, GBP) and custodians (Pershing, Citi, BNY)                  |
-| `sql/drop_custodian_name.sql` | Drops `holdings.custodian`; names come from `custodians` via `custodian_id`    |
-
-These scripts run only when the volume is empty. After changing any of them, rebuild the database:
+To start from scratch:
 
 ```bash
 docker compose down -v   # deletes the database volume
 docker compose up -d
+uv run alembic upgrade head
 ```
 
 ## Development
@@ -88,11 +81,7 @@ One-time setup:
 
 ```bash
 docker compose exec db createdb -U postgres docpipeline_test
-for f in sql/schema.sql sql/constraints.sql sql/valuation_date.sql sql/seed.sql sql/drop_custodian_name.sql; do
-  docker compose exec -T db psql -U postgres -d docpipeline_test -v ON_ERROR_STOP=1 < "$f"
-done
 export TEST_DB_URL=$(grep '^DOC_DATABASE_URL=' .env | cut -d= -f2- | sed 's#/docpipeline$#/docpipeline_test#')
-DOC_DATABASE_URL=$TEST_DB_URL uv run alembic stamp bab169a05e93
 DOC_DATABASE_URL=$TEST_DB_URL uv run alembic upgrade head
 ```
 
