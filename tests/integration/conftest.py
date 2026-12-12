@@ -18,17 +18,24 @@ def engine():
         pytest.skip("TEST_DATABASE_URL is not set")
     url = TEST_DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
     eng = create_engine(url)
+
+    with eng.begin() as conn:
+        conn.execute(text("TRUNCATE holdings, documents RESTART IDENTITY"))
+
     yield eng
     eng.dispose()
 
 
 @pytest.fixture
 def client(engine, monkeypatch):
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE holdings, documents RESTART IDENTITY"))
+    connection = engine.connect()
+    transaction = connection.begin()
 
     def override_session():
-        with Session(engine) as session:
+        with Session(
+            bind=connection,
+            join_transaction_mode="create_savepoint",
+        ) as session:
             yield session
 
     app.dependency_overrides[get_session] = override_session
@@ -41,3 +48,5 @@ def client(engine, monkeypatch):
     yield TestClient(app)
 
     app.dependency_overrides.clear()
+    transaction.rollback()
+    connection.close()
