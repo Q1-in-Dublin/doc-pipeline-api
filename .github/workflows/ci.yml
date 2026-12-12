@@ -1,0 +1,47 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+jobs:
+    lint:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v5
+            - uses: astral-sh/setup-uv@v7
+            - run: uv sync --frozen
+            - run: uv run ruff check .
+            - run: uv run ruff format --check .
+
+    test:
+        runs-on: ubuntu-latest
+
+        services:
+            postgres:
+                image: postgres:17
+                env:
+                    POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+                    POSTGRES_DB: docpipeline_test
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 2s
+                    --health-timeout 3s
+                    --health-retries 15
+
+        env:
+            DOC_DATABASE_URL: postgresql://postgres:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/docpipeline_test
+            TEST_DATABASE_URL: postgresql://postgres:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/docpipeline_test
+            DOC_STORAGE_ENDPOINT: http://localhost:9000
+            DOC_STORAGE_ACCESS_KEY: ci
+            DOC_STORAGE_SECRET_KEY: ci-secret
+
+        steps:
+            - uses: actions/checkout@v5
+            - uses: astral-sh/setup-uv@v7
+            - run: uv sync --frozen
+            - run: uv run alembic upgrade head
+            - run: uv run pytest -v
