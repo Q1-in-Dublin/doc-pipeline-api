@@ -86,7 +86,7 @@ uv run uvicorn custody_report_service.api:app --reload
 ## Development
 
 ```bash
-uv run pytest          # 81 unit tests; 3 integration tests skipped without TEST_DATABASE_URL
+uv run pytest          # 81 unit tests; 11 integration tests skipped without TEST_DATABASE_URL
 uv run ruff check .
 uv run ruff format --check .
 ```
